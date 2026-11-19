@@ -153,7 +153,7 @@ def load_items(args):
             path, dur = processed[r["clip_id"]]
             labels = [TOK[p] for p in r["ipa_normalized"].split() if p != "|"]
             items[s].append({"path": path, "dur": dur, "labels": labels, "child": r["child_id"],
-                             "corpus": corpus, "group": r["group"], "tag": tag_of(r),
+                             "corpus": corpus, "group": r["group"], "tag": tag_of(r), "age": r["age_months"],
                              "wlabels": word_tokens(r["orthographic"], corpus)})
     checks = {f"split_{s}_sha256": sha256(os.path.join(split_dir, f"{s}.txt")) for s in ("train", "val", "testA", "testB", "testC")}
     sub = getattr(args, "train_children", None)
