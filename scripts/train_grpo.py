@@ -51,6 +51,11 @@ def args_parser():
            "consonants the child said correctly, per the dictionary target, that the guess drops or changes). "
            "fper: 1 - feature-weighted PER (a swap costs its sound distance 0..1; see phone_distance.py)")
     a("--fa-weight", type=float, default=1.0)
+    a("--per-cap", type=float, default=0.0, help="reward per: -min(PER, cap); 0 = not capped")
+    a("--keep-clips", default=None, help="RL only on these clip ids (one per line; file stays private)")
+    a("--corpus-weight", default=None,
+      help="JSON {corpus: w}: per-epoch clip copies (w<1: a random share of the corpus' clips each epoch; w>1: repeats); "
+           "in draw mode it multiplies the sampling weight")
     a("--loss", default="grpo", choices=["grpo", "mwer"],
       help="grpo: sampled paths + advantages. mwer: beam N-best, minimise expected PER under the model's own odds")
     a("--nbest", type=int, default=8, help="mwer: hypotheses per clip (from a beam of 2x this)")
@@ -143,6 +148,8 @@ def reward(item, hyp_ids, args):
         import phone_distance as PD
         return -PD.fper(item["labels"], hyp_ids, FPER_COST)
     r = -per(item["labels"], hyp_ids)
+    if args.per_cap > 0:
+        r = max(r, -args.per_cap)
     if args.reward == "per_fa":
         fa = false_alarm(item, hyp_ids)
         if fa is not None:
@@ -321,11 +328,17 @@ def batches_by_seconds(ids, items, seconds):
     return out + ([cur] if cur else [])
 
 
-def epoch_batches(n_items, items, seconds, seed, epoch, skip, recheck, chunk=512):
+def epoch_batches(n_items, items, seconds, seed, epoch, skip, recheck, chunk=512, cw=None):
     """One plain pass: shuffle all clips, cut into chunks, length-sort inside a chunk (less padding),
     batch by seconds, shuffle batch order. Skip-listed (all-perfect) clips are left out unless re-checked."""
     rng = np.random.default_rng([seed, 1000 + epoch])
-    ids = [int(i) for i in rng.permutation(n_items) if int(i) not in skip or rng.random() < recheck]
+    if cw is None:
+        ids = [int(i) for i in rng.permutation(n_items) if int(i) not in skip or rng.random() < recheck]
+    else:   # cw [n_items] copies per epoch: int part always, fraction with that chance
+        wrng = np.random.default_rng([seed, 5000 + epoch])
+        rep_ = np.floor(cw).astype(int) + (wrng.random(n_items) < (cw - np.floor(cw))).astype(int)
+        pool = np.repeat(np.arange(n_items), rep_)
+        ids = [int(i) for i in rng.permutation(pool) if int(i) not in skip or rng.random() < recheck]
     out = []
     for c in range(0, len(ids), chunk):
         out += batches_by_seconds(ids[c:c + chunk], items, seconds)
@@ -426,6 +439,13 @@ def main():
         checks["fa_targets_sha256"] = T.sha256(tpath)
         checks["fa_train_coverage"] = sum(it["fa"] is not None for it in train) / max(len(train), 1)
         print(f"false-alarm targets on {checks['fa_train_coverage']:.1%} of train clips", flush=True)
+    if args.keep_clips:
+        keep = set(open(args.keep_clips).read().split())
+        n0 = len(train)
+        train = [it for it in train if os.path.splitext(os.path.basename(it["path"]))[0] in keep]
+        checks["keep_clips_sha256"] = T.sha256(args.keep_clips)
+        checks["keep_clips_n"] = len(train)
+        print(f"keep-clips: {len(train)} of {n0} train clips", flush=True)
     rng = random.Random(args.seed)
     if args.train_limit:
         train = rng.sample(train, min(args.train_limit, len(train)))
@@ -457,7 +477,15 @@ def main():
     val_loader = torch.utils.data.DataLoader(val_ds, batch_sampler=batches_by_seconds(range(len(val)), val, 200.0),
                                              collate_fn=T.collate, num_workers=args.workers)
     ssd_share = args.ssd_share if args.ssd_share is not None else sft_cfg["ssd_share"]
-    draw = Draw(train, T.clip_weights(train, ssd_share, sft_cfg["child_cap"]), args.seed)
+    dw = T.clip_weights(train, ssd_share, sft_cfg["child_cap"])
+    cw = None
+    if args.corpus_weight:
+        cmap = json.load(open(args.corpus_weight))
+        cw = np.array([float(cmap.get(it["corpus"], 1.0)) for it in train])
+        dw = dw * cw
+        dw = dw / dw.sum()
+        print(f"corpus-weight {cmap}: epoch clips {cw.sum():.0f} (plain {len(train)})", flush=True)
+    draw = Draw(train, dw, args.seed)
 
     params = head + lora
     opt = torch.optim.AdamW(params, lr=args.lr, betas=(0.9, 0.98), eps=1e-8, weight_decay=0.0)
@@ -556,7 +584,7 @@ def main():
                 if state["epoch"] >= args.epochs:
                     break
                 state["plan"], used = epoch_batches(len(train), train, seconds, args.seed, state["epoch"], skip,
-                                                    args.recheck_prob)
+                                                    args.recheck_prob, cw=cw)
                 state["pos"] = 0
                 state["epoch_clips"].append(used)
                 print(f"EPOCH {state['epoch']} {used} clips ({len(train) - used} skip-listed), "
