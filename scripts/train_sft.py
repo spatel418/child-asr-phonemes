@@ -87,6 +87,7 @@ def args_parser():
       "drawn uniformly from [1-v, 1+v], length kept (waveform pitch shift). 0 = off")
     # data mix
     a("--ssd-share", type=float, default=0.35)
+    a("--corpus-weight", default=None, help="JSON {corpus: w} multiplying the phone-clip draw weight (default off)")
     a("--child-cap", type=int, default=1000, help="clips per child at full weight")
     a("--providence-age2", action="store_true",
       help="add Providence age-2 clips (24-35 months) of TRAIN children; val/test never get them")
@@ -609,6 +610,11 @@ def main():
         log(m)
 
     weights = clip_weights(train, args.ssd_share, args.child_cap)
+    if getattr(args, "corpus_weight", None):   # per-corpus re-weighting of the phone-clip draw (default off)
+        cmap = json.load(open(args.corpus_weight))
+        weights = weights * np.array([float(cmap.get(it["corpus"], 1.0)) for it in train])
+        weights = weights / weights.sum()
+        print(f"corpus-weight {cmap}", flush=True)
     if words:  # mix by audio seconds: word clips get word_share of the expected batch seconds
         per_child = collections.Counter(it["child"] for it in words)
         ww = np.array([min(1.0, args.child_cap / per_child[it["child"]]) for it in words])
