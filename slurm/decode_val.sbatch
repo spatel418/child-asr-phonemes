@@ -1,7 +1,7 @@
 #!/bin/bash
 # MWER step 1: N-best ceiling check (no training).   sbatch slurm/nbest.sbatch --init RUNS/x --out RUNS/nbest-x
 #SBATCH --job-name=decode
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=01:00:00

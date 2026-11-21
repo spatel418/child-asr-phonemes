@@ -2,7 +2,7 @@
 # Simple audio filter variants of val (no training). Array: 4 variants x 4 shards = 16 tasks.
 #   sbatch slurm/audio_variants.sbatch <items.jsonl> <out-root>
 #SBATCH --job-name=audvar
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=short
 #SBATCH --time=02:00:00
 #SBATCH --cpus-per-task=2

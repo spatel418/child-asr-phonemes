@@ -1,7 +1,7 @@
 #!/bin/bash
 # Audio-judge step 2 (no training).  sbatch slurm/audio_judge.sbatch --clips <private clips.jsonl> --out-dir <private dir> [--limit N]
 #SBATCH --job-name=audjudge
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=02:00:00

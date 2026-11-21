@@ -4,7 +4,7 @@
 #   sbatch slurm/train_grpo.sbatch RUNS/grpo-s0 --init RUNS/sft-r16-plain-word-s0 [extra train_grpo.py args]
 #   sbatch --time=01:00:00 slurm/train_grpo.sbatch RUNS/probe --init RUNS/sft-r16-plain-word-s0 --probe 3000 --wandb off
 #SBATCH --job-name=grpo
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=04:00:00

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Val re-score of a saved checkpoint.   sbatch slurm/eval_ckpt.sbatch RUNS/sft-r16-s0 [--ckpt last.pt]
 #SBATCH --job-name=eval
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=00:45:00

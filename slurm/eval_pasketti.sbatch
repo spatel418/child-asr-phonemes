@@ -1,7 +1,7 @@
 #!/bin/bash
 # pasketti-phonetic on our val split.   sbatch slurm/eval_pasketti.sbatch [--audio denoised]
 #SBATCH --job-name=evalpk
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=01:00:00

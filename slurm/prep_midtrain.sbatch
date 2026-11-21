@@ -2,7 +2,7 @@
 # Mid-training audio cut (scripts/prep_midtrain_audio.py): 64 CPU tasks.
 # Safe to resubmit: finished clips are skipped.
 #SBATCH --job-name=prep_mid
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=short
 #SBATCH --time=04:00:00
 #SBATCH --array=0-63

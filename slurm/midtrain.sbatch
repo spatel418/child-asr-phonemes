@@ -3,7 +3,7 @@
 #   sbatch slurm/midtrain.sbatch --kmeans --out RUNS/midtrain-v1
 #   sbatch --time=08:00:00 --export=ALL,TLIM=470 slurm/midtrain.sbatch --train --out RUNS/midtrain-v1
 #SBATCH --job-name=midtrain
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=gengpu
 #SBATCH --gres=gpu:h100:1
 #SBATCH --time=04:00:00

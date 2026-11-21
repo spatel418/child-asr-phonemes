@@ -4,7 +4,7 @@
 #   sbatch slurm/prep_audio.sbatch --words    # word-only clips (FLAC)
 # Safe to resubmit: finished clips are skipped.
 #SBATCH --job-name=prep_audio
-#SBATCH --account=p32576
+#SBATCH --account=p32992
 #SBATCH --partition=short
 #SBATCH --time=04:00:00
 #SBATCH --array=0-63
