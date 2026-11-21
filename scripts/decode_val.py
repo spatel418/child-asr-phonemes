@@ -23,10 +23,18 @@ def main():
     ap.add_argument("--sft", required=True)
     ap.add_argument("--rl", default=None)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--audio-root", default=None,
+                    help="read each val clip from <root>/<corpus>/<clip>.wav instead (audio_variants.py output); file names keep the clip id")
     a = ap.parse_args()
     device = torch.device("cuda")
     model, cfg = D.load(a.sft, a.rl, device)
     val = T.load_items(argparse.Namespace(**cfg))[0]["val"]
+    if a.audio_root:
+        for it in val:
+            p = os.path.join(a.audio_root, it["corpus"], os.path.splitext(os.path.basename(it["path"]))[0] + ".wav")
+            if not os.path.exists(p):
+                raise SystemExit(f"missing variant audio: {p}")
+            it["path"] = p
     ds = T.Clips(val)
     with open(os.path.join(a.out, "hyps_val_ours.jsonl"), "w") as f:
         for b in G.batches_by_seconds(range(len(val)), val, 200.0):
