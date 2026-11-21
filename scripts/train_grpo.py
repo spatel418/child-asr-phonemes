@@ -46,10 +46,12 @@ def args_parser():
     a("--baseline", default="group", choices=["group", "greedy"],
       help="group: reward minus group mean (GRPO). greedy: reward minus the greedy answer's reward (self-critical)")
     a("--pos-only", action="store_true", help="greedy baseline: only guesses that beat greedy get a (positive) push")
-    a("--reward", default="per", choices=["per", "per_fa", "fper"],
+    a("--reward", default="per", choices=["per", "per_fa", "fper", "per_clin"],
       help="per: 1 - PER (all runs so far). per_fa: also minus fa_weight x false-alarm rate (share of the "
            "consonants the child said correctly, per the dictionary target, that the guess drops or changes). "
-           "fper: 1 - feature-weighted PER (a swap costs its sound distance 0..1; see phone_distance.py)")
+           "fper: 1 - feature-weighted PER (a swap costs its sound distance 0..1; see phone_distance.py). "
+           "per_clin: -PER - fa_weight x false alarm - miss_weight x missed child error (both clinical errors penalized)")
+    a("--miss-weight", type=float, default=1.0, help="per_clin: weight of the missed-child-error share")
     a("--fa-weight", type=float, default=1.0)
     a("--per-cap", type=float, default=0.0, help="reward per: -min(PER, cap); 0 = not capped")
     a("--keep-clips", default=None, help="RL only on these clip ids (one per line; file stays private)")
@@ -198,6 +200,10 @@ def reward(item, hyp_ids, args):
         fa = false_alarm(item, hyp_ids)
         if fa is not None:
             r -= args.fa_weight * fa
+    if args.reward == "per_clin":
+        ts = target_scores(item, hyp_ids)
+        if ts is not None:
+            r -= args.fa_weight * ts[0] + args.miss_weight * ts[1]
     return r
 
 
@@ -475,7 +481,7 @@ def main():
         FPER_COST = PD.cost_matrix(T.VOCAB)
         checks["fper_cost_sha256"] = hashlib.sha256(FPER_COST.tobytes()).hexdigest()
         print(f"fper reward: cost matrix {FPER_COST.shape}, mean swap cost {FPER_COST[1:, 1:].mean():.3f}", flush=True)
-    if args.reward == "per_fa" or args.loss == "dpo":
+    if args.reward in ("per_fa", "per_clin") or args.loss == "dpo":
         tpath = os.path.join(T.DATA, "targets", "v1", "targets.jsonl")
         tg = {r["cid"]: (r["target"], r["correct"]) for r in map(json.loads, open(tpath, encoding="utf-8")) if r["split"] == "train"}
         for it in train:
