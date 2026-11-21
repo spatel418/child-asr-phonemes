@@ -30,3 +30,5 @@ One line each. Longer versions: [glossary.md](glossary.md).
 | target bias | Child said it wrong, model wrote the correct target anyway. Hides errors. |
 | false alarm | Child said it right, model marked it wrong. Makes typical kids look disordered. |
 | PCC | Percent consonants correct: a standard clinical score per child. |
+| lenient PER | Secondary phoneme score: ignores ʔ and ɔ/ɑ, one extra leading "uh", vowel near-misses count half. Consonant errors always count fully. |
+| clean val / clean test | Val or test with the drop-list clips removed (sound drills, test syllables, babble, nonword task). |

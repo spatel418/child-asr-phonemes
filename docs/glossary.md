@@ -112,3 +112,15 @@ None is opened until the final model.
 **pasketti-phonetic.** DrivenData's public child phoneme model (WavLM Large, full fine-tune, word head). Our
 baseline: every result is shown next to it on the same val clips. It trained on SPROUT, ACAD, PERCEPT-R,
 PERCEPT-GFTA and others, so it has seen some of our val children's corpora. Preston is the fair comparison.
+
+**lenient PER.** A secondary phoneme score (v2), next to the official PER, never instead of it. Same as PER except:
+the glottal stop ʔ is ignored; ɔ and ɑ count as the same vowel (dialect); one extra "uh" (ə/ʌ) at the start of the
+model output is ignored when the label has none (the carrier "a" in naming tasks); and a swap between two vowels one
+phonetic feature apart costs half. Consonant swaps, deletions and insertions always cost 1, so real speech-sound
+errors (e.g. "tat" for "cat") are never forgiven. A first version (v1) that also halved one-feature consonant swaps
+was retired because it forgave fronting, stopping and gliding. Code: scripts/lenient_per.py; full rationale in the
+research log (2026-11-21).
+
+**clean val / clean test.** Val or a test set with the frozen drop-list clips removed: ACAD sound drills, PERCEPT-R
+test syllables, babbling (@b), and the TorringtonEaton nonword-repetition task. Chosen from labels only, before any
+test set was opened. Headline numbers are on the clean sets; all-clip numbers are reported next to them.
