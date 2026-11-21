@@ -89,6 +89,7 @@ def args_parser():
     a("--ssd-share", type=float, default=0.35)
     a("--corpus-weight", default=None, help="JSON {corpus: w} multiplying the phone-clip draw weight (default off)")
     a("--child-cap", type=int, default=1000, help="clips per child at full weight")
+    a("--drop-clips", default=None, help="jsonl with clip_id per line: these clips are left out of TRAIN (val untouched)")
     a("--providence-age2", action="store_true",
       help="add Providence age-2 clips (24-35 months) of TRAIN children; val/test never get them")
     a("--providence-age1", action="store_true",
@@ -164,6 +165,13 @@ def load_items(args):
         items["train"] = [it for it in items["train"] if it["child"] in keep]
         checks["train_children_sha256"] = sha256(sub)
         checks["train_children_n"] = len(keep)
+    drop = getattr(args, "drop_clips", None)
+    if drop:   # train only; val and test are never filtered here
+        ids = {json.loads(l)["clip_id"] for l in open(drop)}
+        n0 = len(items["train"])
+        items["train"] = [it for it in items["train"] if os.path.splitext(os.path.basename(it["path"]))[0] not in ids]
+        checks["drop_clips_sha256"] = sha256(drop)
+        checks["drop_clips_removed_from_train"] = n0 - len(items["train"])
     return items, checks
 
 
