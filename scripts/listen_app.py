@@ -89,7 +89,9 @@ body{font-family:system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0
 <div class="bar"><div id="prog"></div></div>
 <h3 id="head"></h3><div class="meta" id="meta"></div>
 <audio id="aud" controls style="width:100%;margin-top:10px"></audio>
-<div class="lab"><div><b>Human words:</b> <span id="w"></span></div><div class="ipa"><b>Human phones:</b> <span id="p"></span></div></div>
+<div class="lab"><div><b>Human words:</b> <span id="w"></span></div><div class="ipa"><b>Human phones:</b> <span id="p"></span></div>
+<div class="ipa" id="model"><b>Model phones:</b> <span id="m"></span></div>
+<button id="mb" onclick="document.getElementById('model').style.display='block'" style="display:none;margin-top:6px">Show model output</button></div>
 <div id="tags"></div>
 <p><textarea id="note" placeholder="What do you hear? Anything odd about the audio or the label? (Ctrl+Enter = save and next)"></textarea></p>
 <button onclick="go(-1)">&larr; Back</button><button onclick="save(1)"><b>Save &amp; next</b></button>
@@ -104,6 +106,9 @@ function show(k){i=Math.max(0,Math.min(items.length-1,k));const x=items[i],nt=no
  document.getElementById('head').textContent=`Clip ${i+1} of ${items.length}`;
  document.getElementById('meta').textContent=`${x.corpus} | ${x.split} | group: ${x.group} | age: ${x.age_months??'?'} months | task: ${x.task} | ${x.sec} s`;
  document.getElementById('w').textContent=x.words||'(none)';document.getElementById('p').textContent=x.ipa||'(none)';
+ document.getElementById('model').style.display='none';document.getElementById('m').textContent=x.model||'';
+ document.getElementById('mb').style.display=x.model?'inline-block':'none';
+ if(x.band)document.getElementById('meta').textContent+=` | ${x.band}`;
  const a=document.getElementById('aud');a.src='audio/'+x.n+'?t='+T;a.play().catch(()=>{});
  document.getElementById('note').value=nt.note||'';
  document.getElementById('tags').innerHTML=TAGS.map(t=>`<span class="tag ${(nt.tags||[]).includes(t)?'on':''}" onclick="this.classList.toggle('on')">${t}</span>`).join('');
@@ -124,7 +129,9 @@ def serve(a):
     items = [json.loads(l) for l in open(os.path.join(a.out_dir, "sample.jsonl"), encoding="utf-8")]
     notes_path = os.path.join(a.out_dir, "notes.jsonl")
     token = secrets.token_urlsafe(16)
-    page = PAGE.replace("__TAGS__", json.dumps(TAGS))
+    tags_file = os.path.join(a.out_dir, "tags.json")   # optional per-session tag list
+    tags = json.load(open(tags_file)) if os.path.exists(tags_file) else TAGS
+    page = PAGE.replace("__TAGS__", json.dumps(tags))
     public = [{k: v for k, v in it.items() if k != "path"} for it in items]
 
     def latest():
@@ -180,7 +187,7 @@ def serve(a):
                 return
             r = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             rec = {"n": int(r["n"]), "clip_id": str(r["clip_id"]), "note": str(r.get("note", ""))[:5000],
-                   "tags": [t for t in r.get("tags", []) if t in TAGS]}
+                   "tags": [t for t in r.get("tags", []) if t in tags]}
             os.umask(0o077)
             with open(notes_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
