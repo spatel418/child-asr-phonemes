@@ -6,8 +6,10 @@ Rules (fixed now, applied the same way to every system; both reference and outpu
   2. ɔ and ɑ count as the same sound (cot/caught merger depends on the speaker's dialect)
   3. one leading ə/ʌ in the output is ignored when the reference does not start with one (carrier "a" before
      a named picture, left out of naming labels)
-  4. a swap between near-identical sounds (one phonetic feature apart, phone_distance <= 1/3) costs 0.5;
-     other swaps, deletions and insertions cost 1
+  4. a swap between near-identical VOWELS (one feature apart, phone_distance <= 1/3) costs 0.5; every other
+     swap, deletion and insertion costs 1. v2 (default): vowels only. v1 (--near-swap all, retired) also halved
+     consonant swaps one feature apart, which forgives the core SSD patterns (k->t fronting, s->t stopping,
+     ɹ->w gliding, s->θ lisp): a model that "corrects" a child's real error would be half-forgiven. Not used.
 Lenient PER = weighted edit distance / reference length (after rules 1-2). Numbers only to stdout.
 
     $PY -I scripts/lenient_per.py --drop <drop_phoneme.jsonl> --base SFT=RUNS/sft-... --sys RL=RUNS/grpo-... [--sys pasketti=pasketti]
@@ -26,6 +28,8 @@ import phone_distance as PD  # noqa: E402
 import train_sft as T  # noqa: E402
 
 MERGE = {"ɔ": "ɑ"}
+VOWELS = set(PD.VOW) | set(PD.DIPH)
+NEAR_SWAP = "vowels"   # v2 default; "all" = retired v1
 IGNORE = {"ʔ"}
 SCHWA = {"ə", "ʌ"}
 
@@ -48,7 +52,9 @@ def lenient_errors(ref, hyp):
             if r[i - 1] == h[j - 1]:
                 sub = 0.0
             else:
-                sub = 0.5 if PD.dist(r[i - 1], h[j - 1]) <= 1 / 3 + 1e-9 else 1.0
+                near = PD.dist(r[i - 1], h[j - 1]) <= 1 / 3 + 1e-9
+                ok = NEAR_SWAP == "all" or (r[i - 1] in VOWELS and h[j - 1] in VOWELS)
+                sub = 0.5 if (near and ok) else 1.0
             d[i, j] = min(d[i - 1, j] + 1, d[i, j - 1] + 1, d[i - 1, j - 1] + sub)
     return float(d[n, m]), n
 
@@ -60,7 +66,10 @@ def main():
     ap.add_argument("--drop", required=True, help="drop list: these val clips are left out (clean val)")
     ap.add_argument("--config", default="RUNS/sft-r16-plain-word-s0-prov2/config.json")
     ap.add_argument("--n-boot", type=int, default=2000)
+    ap.add_argument("--near-swap", default="vowels", choices=["vowels", "all"], help="vowels = v2 (default); all = retired v1")
     a = ap.parse_args()
+    global NEAR_SWAP
+    NEAR_SWAP = a.near_swap
     cfg = argparse.Namespace(**json.load(open(a.config)))
     cfg.audio = "plain"
     val = T.load_items(cfg)[0]["val"]
