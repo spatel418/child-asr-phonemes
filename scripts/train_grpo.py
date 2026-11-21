@@ -56,8 +56,9 @@ def args_parser():
     a("--corpus-weight", default=None,
       help="JSON {corpus: w}: per-epoch clip copies (w<1: a random share of the corpus' clips each epoch; w>1: repeats); "
            "in draw mode it multiplies the sampling weight")
-    a("--loss", default="grpo", choices=["grpo", "mwer"],
+    a("--loss", default="grpo", choices=["grpo", "mwer", "dpo"],
       help="grpo: sampled paths + advantages. mwer: beam N-best, minimise expected PER under the model's own odds")
+    a("--dpo-beta", type=float, default=0.1, help="dpo: DPO temperature on the log-ratio margin")
     a("--nbest", type=int, default=8, help="mwer: hypotheses per clip (from a beam of 2x this)")
     a("--ctc-weight", type=float, default=0.01, help="mwer: weight of plain CTC on the reference (safety net)")
     a("--beta", type=float, default=0.03, help="KL weight to the frozen SFT copy")
@@ -138,6 +139,49 @@ def false_alarm(item, hyp_ids):
         return 0.0
     al = TB.align(target, [T.VOCAB[h] for h in hyp_ids])
     return sum(1 for j, m in enumerate(mask) if m and not (al[j] is not None and TB.ok(target[j], al[j]))) / n
+
+
+def target_scores(item, hyp_ids):
+    """(false alarm, missed error) for one guess, from the dictionary target. None if no target.
+    false alarm  = share of correctly-said target consonants the guess drops or changes
+    missed error = share of the child's wrong target consonants where the guess writes the target (target bias)"""
+    t = item.get("fa")
+    if t is None:
+        return None
+    import target_bias as TB
+    target, mask = t
+    al = TB.align(target, [T.VOCAB[h] for h in hyp_ids])
+    good = [j for j, m in enumerate(mask) if m]
+    bad = [j for j, (c, m) in enumerate(zip(target, mask)) if not m and c in TB.CLASS]
+    fa = sum(1 for j in good if not (al[j] is not None and TB.ok(target[j], al[j]))) / len(good) if good else 0.0
+    miss = sum(1 for j in bad if al[j] is not None and TB.ok(target[j], al[j])) / len(bad) if bad else 0.0
+    return fa, miss
+
+
+def dpo_pair(item, hyps):
+    """Chosen / rejected guess for one clip, or None. Chosen = best by (false alarm + missed error, then PER).
+    Rejected must be no better than chosen on false alarms, missed errors AND PER, and strictly worse on
+    false alarms or missed errors: the pair asks for both clinical goals at once, never one at the other's cost."""
+    sc = []
+    for h in hyps:
+        ts = target_scores(item, h)
+        if ts is None:
+            return None
+        sc.append((ts[0], ts[1], per(item["labels"], h), h))
+    c = min(sc, key=lambda z: (z[0] + z[1], z[2]))
+    worse = [z for z in sc if z[0] >= c[0] and z[1] >= c[1] and z[2] >= c[2] and (z[0] > c[0] or z[1] > c[1])]
+    if not worse:
+        return None
+    r = max(worse, key=lambda z: (z[0] + z[1], z[2]))
+    return c[3], r[3]
+
+
+def ctc_logp(logits, n, seqs):
+    """log p(seq | audio) under CTC (sum over alignments), one value per row. logits [B,T,V]."""
+    lp = torch.log_softmax(logits.float(), -1).permute(1, 0, 2)
+    tgt = torch.tensor([t for s in seqs for t in s], dtype=torch.long, device=logits.device)
+    tl = torch.tensor([len(s) for s in seqs], dtype=torch.long, device=logits.device)
+    return -torch.nn.functional.ctc_loss(lp, tgt, n.long(), tl, blank=0, reduction="none", zero_infinity=True)
 
 
 FPER_COST = None  # set in main when --reward fper: substitution cost matrix by vocab id
@@ -431,7 +475,7 @@ def main():
         FPER_COST = PD.cost_matrix(T.VOCAB)
         checks["fper_cost_sha256"] = hashlib.sha256(FPER_COST.tobytes()).hexdigest()
         print(f"fper reward: cost matrix {FPER_COST.shape}, mean swap cost {FPER_COST[1:, 1:].mean():.3f}", flush=True)
-    if args.reward == "per_fa":
+    if args.reward == "per_fa" or args.loss == "dpo":
         tpath = os.path.join(T.DATA, "targets", "v1", "targets.jsonl")
         tg = {r["cid"]: (r["target"], r["correct"]) for r in map(json.loads, open(tpath, encoding="utf-8")) if r["split"] == "train"}
         for it in train:
@@ -635,6 +679,42 @@ def main():
                  "rl/expected_per": st["expected_per"], "rl/top1_mass": st["top1_mass"], "rl/mwer": st["mwer"],
                  "rl/ctc_ref": st["ctc_ref"], "rl/kl": float(kl), "rl/kept_frac": float(keep.mean()),
                  "rl/solved_frac": float(solved.mean()), "rl/skip_list_size": len(skip),
+                 "rl/clips": len(idx), "rl/batch_seconds": float(mask.sum()) / 16000,
+                 "train/loss": float(loss), "train/grad_norm": gn, "train/clip_frac": sum(clipped) / max(1, len(clipped)),
+                 "train/lr": opt.param_groups[0]["lr"], "sys/step_time": time.time() - ts,
+                 "rl/epoch": state["epoch"] + (state["pos"] / max(1, len(state["plan"])) if args.epochs else 0.0)}
+        elif args.loss == "dpo":
+            paths = sample_paths(logits, n, args.group, args.temperature)
+            hyps = collapse(paths)
+            g_hyp, _ = T.greedy(logits.detach().float(), n.tolist())
+            refs = [train[i]["labels"] for i in idx]
+            pairs = [dpo_pair(train[i], hyps[b]) for b, i in enumerate(idx)]
+            rows = [b for b, pr in enumerate(pairs) if pr is not None]
+            opt.zero_grad(set_to_none=True)
+            if rows:
+                rb = torch.tensor(rows, device=device)
+                nn_ = n[rb]
+                ch, rj = [pairs[b][0] for b in rows], [pairs[b][1] for b in rows]
+                lw, ll = ctc_logp(logits[rb], nn_, ch), ctc_logp(logits[rb], nn_, rj)
+                with torch.no_grad():
+                    rw, rl_ = ctc_logp(ref_logits[rb], nn_, ch), ctc_logp(ref_logits[rb], nn_, rj)
+                margin = (lw - rw) - (ll - rl_)
+                loss = -torch.nn.functional.logsigmoid(args.dpo_beta * margin).mean()
+                loss.backward()
+                gn = float(torch.nn.utils.clip_grad_norm_(params, args.grad_clip))
+                clipped.append(gn > args.grad_clip)
+                opt.step()
+                acc, mg = float((margin > 0).float().mean()), float(margin.mean())
+            else:
+                loss, gn, acc, mg = torch.tensor(0.0), 0.0, float("nan"), float("nan")
+            state["keep_ema"] = 0.9 * state["keep_ema"] + 0.1 * (len(rows) / max(1, len(idx)))
+            state["step"] += 1
+            tsg = [target_scores(train[i], g_hyp[b]) for b, i in enumerate(idx)]
+            tsg = [z for z in tsg if z is not None]
+            m = {"rl/pairs_frac": len(rows) / max(1, len(idx)), "rl/dpo_acc": acc, "rl/dpo_margin": mg,
+                 **({"rl/fa_greedy_train": float(np.mean([z[0] for z in tsg])),
+                     "rl/miss_greedy_train": float(np.mean([z[1] for z in tsg]))} if tsg else {}),
+                 "rl/greedy_per_train": sum(Levenshtein.distance(a, b) for a, b in zip(refs, g_hyp)) / max(1, sum(map(len, refs))),
                  "rl/clips": len(idx), "rl/batch_seconds": float(mask.sum()) / 16000,
                  "train/loss": float(loss), "train/grad_norm": gn, "train/clip_frac": sum(clipped) / max(1, len(clipped)),
                  "train/lr": opt.param_groups[0]["lr"], "sys/step_time": time.time() - ts,
