@@ -23,6 +23,7 @@ Read this first in every session. Private details (paths, accounts, ID lists) ar
 ## Data rules (never break these)
 
 - Children's audio and transcripts **never leave the cluster**. No uploads to the Hugging Face Hub, HF Jobs or any other cloud service.
+- Exception (user, 2026-11-21): the raw corpus downloads may be stored in the lab's private S3 bucket (details in `CLAUDE.local.md`). Nothing else: no HF Hub, no other clouds, no sending child data to cloud LLMs.
 - **W&B gets numbers and hashed clip IDs only.** No audio, no IPA strings, no transcripts, no child names or IDs in plain form.
 - **Never commit data:** no audio, manifests, transcripts or split files with child IDs. No credentials.
 - **Raw data is read-only.** Copy, never move. Write outputs to `processed/`, `manifests/` and `splits/`.
