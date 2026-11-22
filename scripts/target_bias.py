@@ -1,4 +1,5 @@
-"""Target bias and error detection on val (test splits are never read). CPU only; reads saved model outputs.
+"""Target bias and error detection on val (default) or, with --split testA|testB|testC, on one test set after
+the one-time test decode (decode_test.py; research log 2026-11-21 test plan). CPU only; reads saved model outputs.
 
 The clinical question: where the child's production differs from the target word, does the model hear what the
 child said, or does it "hear" the target (target bias)? PER treats those few positions like any other phone.
@@ -160,11 +161,16 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--sys", action="append", required=True, help="name=run_dir or name=pasketti")
     ap.add_argument("--config", default="RUNS/sft-r16-plain-word-s0-prov2/config.json", help="for the val clip list")
+    ap.add_argument("--split", default="val", choices=["val", "testA", "testB", "testC"])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     lex = load_lexicon()
     cfg = argparse.Namespace(**json.load(open(a.config)))
-    val = T.load_items(cfg)[0]["val"]
+    if a.split == "val":
+        val = T.load_items(cfg)[0]["val"]
+    else:
+        import decode_test as DT
+        val = DT.load_test_items(a.split, cfg.audio, cfg.splits)
     by_path = {it["path"]: it for it in val}
     # manifest fields (words, age, sex) for val clips, keyed by audio path
     idx = {}
@@ -173,7 +179,8 @@ def main():
             r = json.loads(line)
             idx[r["clip_id"]] = r[f"{cfg.audio}_path"]
     meta = {}
-    for corpus in T.VAL_CORPORA:
+    corpora = T.VAL_CORPORA if a.split == "val" else sorted({it["corpus"] for it in val})
+    for corpus in corpora:
         for line in open(os.path.join(T.MANIFESTS, "phonetic", f"{corpus}.jsonl"), encoding="utf-8"):
             r = json.loads(line)
             p = idx.get(r["clip_id"])
@@ -182,7 +189,9 @@ def main():
     systems = {}
     for s in a.sys:
         name, src = s.split("=", 1)
-        if src == "pasketti":
+        if a.split != "val":   # decode_test.py output (ours and pasketti share the format)
+            systems[name] = {cid(r["path"]): r["greedy"] for r in map(json.loads, open(os.path.join(src, "test", f"hyps_{a.split}.jsonl"), encoding="utf-8"))}
+        elif src == "pasketti":
             systems[name] = {cid(r["path"]): r["hyp"] for r in map(json.loads, open(PASKETTI, encoding="utf-8"))}
         else:  # keyed by clip id, so plain- and denoised-audio runs line up
             systems[name] = {cid(r["path"]): r["greedy"] for r in map(json.loads, open(os.path.join(src, "hyps_val_ours.jsonl"), encoding="utf-8"))}
@@ -255,7 +264,7 @@ def main():
     json.dump(res, open(os.path.join(a.out, "report.json"), "w"), indent=1, ensure_ascii=False)
 
     names = list(systems)
-    md = ["# Target bias and error detection (val, consonants)", "",
+    md = [f"# Target bias and error detection ({a.split}, consonants)", "",
           "child err = share of target consonants the child got wrong (by the human IPA). detected = share of those the "
           "model also marks as wrong (higher is better). bias = model wrote the target instead (lower is better). "
           "exact = model wrote the same thing as the human. false alarm = model marks a correct consonant wrong.", "",
