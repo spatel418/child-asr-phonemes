@@ -35,6 +35,20 @@ from wordset import BLOCKING as WORD_BLOCKING, LETTERS, VERSION as WORDSET, norm
 DATA = os.path.dirname(MANIFESTS.rstrip("/"))
 BASE_MODEL = "microsoft/wavlm-large"
 BASE_REVISION = "c1423ed94bb01d80a3f5ce5bc39f6026a0f4828c"
+# --encoder: pretrained backbone (hub id, pinned revision, transformers family). Older configs have no key: wavlm-large.
+ENCODERS = {
+    "wavlm-large": (BASE_MODEL, BASE_REVISION, "WavLM"),
+    "hubert-xlarge": ("facebook/hubert-xlarge-ll60k", "b0cef767123fe004883915a053f538f1737a1e47", "Hubert"),
+}
+
+
+def encoder_of(args):
+    return ENCODERS[getattr(args, "encoder", None) or "wavlm-large"]
+
+
+def backbone(base):
+    """The encoder module of a *ForCTC model (base.wavlm / base.hubert)."""
+    return getattr(base, base.base_model_prefix)
 VOCAB = ["<blank>"] + PHONES          # blank = 0 = pad
 TOK = {p: i for i, p in enumerate(VOCAB)}
 WORD_VOCAB = ["<blank>", " "] + LETTERS  # aux word head (letters), training only
@@ -94,6 +108,8 @@ def args_parser():
       help="add Providence age-2 clips (24-35 months) of TRAIN children; val/test never get them")
     a("--providence-age1", action="store_true",
       help="also add Providence age-1 clips (12-23 months) of TRAIN children; val/test never get them")
+    a("--encoder", choices=sorted(ENCODERS), default="wavlm-large",
+      help="pretrained backbone; hubert-xlarge = facebook/hubert-xlarge-ll60k (~1B params, 48 layers)")
     a("--base-weights", default=None,
       help="WavLM backbone dir (HF save_pretrained, e.g. RUNS/midtrain-v1/wavlm) instead of the hub WavLM-Large")
     # aux word head (pasketti-style): word-only clips also train the encoder
@@ -311,18 +327,19 @@ class SecondsBatches:
 def build_model(args, device):
     from huggingface_hub import snapshot_download
     from peft import LoraConfig, get_peft_model
-    from transformers import WavLMConfig, WavLMForCTC
+    import transformers
 
-    wavlm_lora.patch()  # without it, LoRA on WavLM attention does nothing (tests/test_wavlm_lora.py)
-    path = snapshot_download(BASE_MODEL, revision=BASE_REVISION)
+    wavlm_lora.patch()  # without it, LoRA on WavLM attention does nothing (tests/test_wavlm_lora.py); no effect on HuBERT
+    model_id, revision, fam = encoder_of(args)
+    path = snapshot_download(model_id, revision=revision)
     base = getattr(args, "base_weights", None) or path  # older configs have no key: hub weights
     d = args.dropout
-    cfg = WavLMConfig.from_pretrained(
+    cfg = getattr(transformers, fam + "Config").from_pretrained(
         path, vocab_size=len(VOCAB), pad_token_id=0, ctc_loss_reduction="mean", ctc_zero_infinity=True,
         layerdrop=args.layerdrop, hidden_dropout=d, attention_dropout=d, activation_dropout=d,
         feat_proj_dropout=d, final_dropout=d, mask_time_prob=args.mask_time_prob, mask_feature_prob=0.0)
     torch.manual_seed(args.seed)
-    model = WavLMForCTC.from_pretrained(base, config=cfg)
+    model = getattr(transformers, fam + "ForCTC").from_pretrained(base, config=cfg)
     model.freeze_feature_encoder()
     with torch.no_grad():
         model.lm_head.bias[0] = args.blank_bias
@@ -362,7 +379,7 @@ def word_head_params(model):
 def dual_forward(model, x, mask, lab, wlab, word_weight):
     """Phone CTC + word_weight * word CTC from one encoder pass."""
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
-    hid = base.dropout(base.wavlm(input_values=x, attention_mask=mask)[0])
+    hid = base.dropout(backbone(base)(input_values=x, attention_mask=mask)[0])
     in_len = base._get_feat_extract_output_lengths(mask.sum(-1))
     lp, n_p = ctc_mean(base.lm_head(hid), in_len, lab)
     lw, n_w = ctc_mean(model.word_head(hid), in_len, wlab)
@@ -554,7 +571,7 @@ def main():
         state["slurm_jobs"].append(os.environ["SLURM_JOB_ID"])
 
     git, code_sha = code_version()
-    config = {**vars(args), "base_model": BASE_MODEL, "base_revision": BASE_REVISION, "phoneset": PHONESET,
+    config = {**vars(args), "base_model": encoder_of(args)[0], "base_revision": encoder_of(args)[1], "phoneset": PHONESET,
               "vocab_size": len(VOCAB), "git_commit": git, "code_sha256": code_sha, **checks,
               "n_train_clips": len(train), "n_val_clips": len(val), "train_hours": train_sec / 3600,
               "steps_per_epoch": steps_per_epoch, "wordset": WORDSET if words else None,

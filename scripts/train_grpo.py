@@ -95,7 +95,7 @@ def args_parser():
 def frame_logits(model, x, mask):
     """Phone logits [B, T, V] and valid frame counts [B] from one encoder pass."""
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
-    hid = base.wavlm(input_values=x, attention_mask=mask)[0]
+    hid = T.backbone(base)(input_values=x, attention_mask=mask)[0]
     return base.lm_head(base.dropout(hid)), base._get_feat_extract_output_lengths(mask.sum(-1))
 
 
